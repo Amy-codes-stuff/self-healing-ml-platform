@@ -2,7 +2,7 @@
 
 Sorts bank customer messages into 77 intents, and will release new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phase 1 (model training) complete. Release and rollback are not built yet.
+**Status:** Phases 1 (training) and 2 (serving) complete. Release and rollback are not built yet.
 
 ## Phase 1
 
@@ -28,9 +28,10 @@ Measured once on the 3,080-message test set, after both models were locked:
 | Model | Macro-F1 | Accuracy | Wrong |
 |---|---:|---:|---:|
 | TF-IDF + logistic regression | 0.882 | 88.2% | 363 |
-| DistilBERT | **0.920** | **92.0%** | **245** |
+| DistilBERT | 0.920 | 92.0% | 245 |
+| DistilBERT, INT8 (served) | **0.921** | **92.1%** | **244** |
 
-The macro-F1 gain is 0.038 (95% bootstrap interval 0.028 to 0.048). Full output: [`results/comparison_test.json`](results/comparison_test.json).
+DistilBERT's macro-F1 gain over the baseline is 0.038 (95% bootstrap interval 0.028 to 0.048). Full output: [`results/comparison_test.json`](results/comparison_test.json).
 
 To check both models on the tuning set:
 
@@ -38,6 +39,37 @@ To check both models on the tuning set:
 docker build -f Dockerfile.distilbert -t ml-platform-distilbert .
 docker run --rm --memory=3g -v "${PWD}:/work" ml-platform-distilbert python -m training.compare --split val
 ```
+
+## Phase 2: serving
+
+Convert the trained model, build the service and run it:
+
+```powershell
+docker run --rm --memory=3g -v "${PWD}:/work" ml-platform-distilbert python -m training.export_onnx
+docker build -f Dockerfile.serve --build-arg MODEL_VERSION=v1 -t intent-service:v1 .
+docker run --rm --memory=512m --cpus=2 -p 127.0.0.1:8010:8000 intent-service:v1
+```
+
+Open http://127.0.0.1:8010/docs to try it. `POST /predict` takes `{"text": "..."}` and returns the intent, confidence and model version. `GET /health` answers only once the model has loaded.
+
+| Version | Size | p50 | p95 | Macro-F1 (tuning set) |
+|---|---:|---:|---:|---:|
+| TF-IDF baseline | 13 MB | 1.2 ms | 1.8 ms | 0.886 |
+| DistilBERT, PyTorch | 268 MB | 25.1 ms | 42.9 ms | 0.907 |
+| DistilBERT, ONNX | 269 MB | 15.9 ms | 30.3 ms | 0.907 |
+| DistilBERT, ONNX INT8 | **68 MB** | **6.3 ms** | **12.3 ms** | **0.908** |
+
+Model time for one message at a time, using 2 threads on an Intel i5-12450HX laptop. Rerun with `python -m training.benchmark` in the `ml-platform-distilbert` image; full output is in [`results/serving_benchmark.json`](results/serving_benchmark.json).
+
+Through the API, limited to 2 CPUs, with `scripts/load_test.py` on the same laptop:
+
+| Clients | Predictions at once | Requests/s | p95 |
+|---:|---:|---:|---:|
+| 1 | 1 | 87 | 18 ms |
+| 8 | up to 8 | 47 | 300 ms |
+| 8 | 1 (default) | 90 | 126 ms |
+
+Parallel predictions compete for the same CPUs, so the service runs one at a time. Change this with `MODEL_CONCURRENCY` and `MODEL_THREADS`.
 
 ## Data splits
 

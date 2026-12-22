@@ -1,0 +1,42 @@
+{
+  "split": "val",
+  "messages": 1000,
+  "threads": 2,
+  "models": {
+    "tfidf_baseline": {
+      "size_mb": 13.3,
+      "p50_ms": 1.24,
+      "p95_ms": 1.83,
+      "macro_f1": 0.8859,
+      "accuracy": 0.886,
+      "same_as_pytorch": 0.891
+    },
+    "pytorch": {
+      "size_mb": 268.1,
+      "p50_ms": 25.11,
+      "p95_ms": 42.89,
+      "macro_f1": 0.9066,
+      "accuracy": 0.908,
+      "same_as_pytorch": 1.0
+    },
+    "onnx_fp32": {
+      "size_mb": 268.8,
+      "p50_ms": 15.94,
+      "p95_ms": 30.25,
+      "macro_f1": 0.9066,
+      "accuracy": 0.908,
+      "same_as_pytorch": 1.0
+    },
+    "onnx_int8": {
+      "size_mb": 68.1,
+      "p50_ms": 6.27,
+      "p95_ms": 12.31,
+      "macro_f1": 0.9076,
+      "accuracy": 0.908,
+      "same_as_pytorch": 0.982
+    }
+  },
+  "int8_macro_f1_loss": -0.001,
+  "max_allowed_loss": 0.005,
+  "int8_accepted": true
+}

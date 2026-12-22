@@ -1,4 +1,4 @@
-"""Score both saved models on one split and measure how certain the difference is."""
+"""Score the saved models on one split and measure how certain the difference is."""
 import argparse
 import hashlib
 import json
@@ -10,10 +10,12 @@ import torch
 from sklearn.metrics import accuracy_score, f1_score
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from serving.model import IntentModel
 from training.data import OUT, SEED, read_rows
 
 BASELINE = Path("models/baseline.joblib")
 DISTILBERT = Path("models/distilbert")
+INT8 = Path("models/distilbert-onnx/int8.onnx")
 RESULTS = Path("results")
 
 
@@ -54,9 +56,11 @@ def main():
     parser.add_argument("--split", choices=["val", "test"], default="val")
     split = parser.parse_args().split
     texts, expected = map(list, zip(*read_rows(OUT / f"{split}.csv")))
+    int8 = IntentModel(INT8)
     predicted = {
         "baseline": list(joblib.load(BASELINE).predict(texts)),
         "distilbert": predict_distilbert(texts),
+        "distilbert_int8": [int8.predict(text)[0] for text in texts],
     }
     expected_array = np.array(expected)
     right = {name: np.array(p) == expected_array for name, p in predicted.items()}
@@ -70,7 +74,8 @@ def main():
         "only_baseline_right": int((right["baseline"] & ~right["distilbert"]).sum()),
         "only_distilbert_right": int((right["distilbert"] & ~right["baseline"]).sum()),
         "model_sha256": {"baseline": sha256(BASELINE),
-                         "distilbert": sha256(DISTILBERT / "model.safetensors")},
+                         "distilbert": sha256(DISTILBERT / "model.safetensors"),
+                         "distilbert_int8": sha256(INT8)},
     }
     RESULTS.mkdir(exist_ok=True)
     text = json.dumps(result, indent=2)

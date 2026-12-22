@@ -1,0 +1,15 @@
+# One image per model version, so a release or rollback is just an image change.
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MODEL_PATH=/app/model/int8.onnx MODEL_THREADS=2
+COPY requirements-serve.txt .
+RUN pip install --no-cache-dir -r requirements-serve.txt
+COPY serving serving
+COPY models/distilbert-onnx/int8.onnx models/distilbert-onnx/config.json models/distilbert-onnx/tokenizer.json model/
+ARG MODEL_VERSION=dev
+ENV MODEL_VERSION=$MODEL_VERSION
+RUN useradd --uid 10001 --no-create-home app
+USER 10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+CMD ["uvicorn", "serving.app:app", "--host", "0.0.0.0", "--port", "8000"]
