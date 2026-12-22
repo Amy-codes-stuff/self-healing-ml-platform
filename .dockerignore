@@ -1,0 +1,6 @@
+.venv
+data
+models
+mlflow.db
+mlruns
+.git

@@ -1,0 +1,26 @@
+{
+  "split": "test",
+  "messages": 3080,
+  "models": {
+    "baseline": {
+      "macro_f1": 0.8824,
+      "accuracy": 0.8821,
+      "wrong": 363
+    },
+    "distilbert": {
+      "macro_f1": 0.9203,
+      "accuracy": 0.9205,
+      "wrong": 245
+    }
+  },
+  "macro_f1_gain_95ci": [
+    0.0275,
+    0.0481
+  ],
+  "only_baseline_right": 80,
+  "only_distilbert_right": 198,
+  "model_sha256": {
+    "baseline": "2014c78033f280735790d7648601f5b63dc32095e94851426e199dbaf0c311f2",
+    "distilbert": "f408c18113d7f09f21a11c39f8657979507ec2c5735b84cb084919a76dd7bfe9"
+  }
+}

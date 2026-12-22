@@ -1,0 +1,4 @@
+# CPU image for evaluating and converting DistilBERT. Build Dockerfile.train first.
+FROM ml-platform-train
+RUN pip install --no-cache-dir torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir transformers==5.27.1
