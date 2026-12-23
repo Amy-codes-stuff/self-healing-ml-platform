@@ -4,7 +4,7 @@
 
 Sorts bank customer messages into 77 intents, and releases new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phases 1 (training), 2 (serving), 3 (quality gate), 4 (Kubernetes and traffic splitting), 5 (live monitoring) and 6 (automatic release and rollback) complete.
+**Status:** Phases 1 (training), 2 (serving), 3 (quality gate), 4 (Kubernetes and traffic splitting), 5 (live monitoring), 6 (automatic release and rollback) and 7 (failure tests) complete.
 
 ## Phase 1
 
@@ -107,13 +107,13 @@ The [`model-v1` release](https://github.com/Amy-codes-stuff/self-healing-ml-plat
 
 ```mermaid
 flowchart LR
-    C[Client] --> R[Router]
+    C[Client] --> R[Router, 2 pods]
     R -->|90%| S[Stable model, 2 pods]
     R -->|10%| N[Canary model, 1 pod]
     N -. if it fails, retry .-> S
 ```
 
-The router sends a chosen share of messages to the new (canary) version. If the canary fails, the message is retried on the stable version. The split is kept in memory, so a restarted router sends everything to stable.
+The router sends a chosen share of messages to the new (canary) version. If the canary fails, the message is retried on the stable version. Each of the two routers keeps the split in memory, so a restarted one sends everything to stable.
 
 Run it on Docker Desktop's built-in Kubernetes, after building the images:
 
@@ -121,7 +121,7 @@ Run it on Docker Desktop's built-in Kubernetes, after building the images:
 python -m release.fetch
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v3 -t intent-service:v3 .
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v4 -t intent-service:v4 .
-docker build -f Dockerfile.router -t model-router:v5 .
+docker build -f Dockerfile.router -t model-router:v6 .
 kubectl apply -f k8s/namespace.yaml
 kubectl -n ml-platform create secret generic router-admin --from-literal=token=$([guid]::NewGuid())
 kubectl apply -k k8s
@@ -234,7 +234,7 @@ Both tests ran back to back, with 5,591 requests in total.
 After starting Phases 4 and 5:
 
 ```powershell
-docker build -f Dockerfile.controller -t release-controller:v2 .
+docker build -f Dockerfile.controller -t release-controller:v3 .
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v5 -t intent-service:v5 .
 foreach ($f in "wrong", "slow", "late") { docker build -f Dockerfile.faulty --build-arg FAULT=$f -t intent-service:v6-$f . }
 python scripts/release_test.py v6-wrong=back v6-slow=back v6-late=back v5=released
@@ -244,6 +244,34 @@ python scripts/crash_test.py v4
 After changing the controller or a model, build it under a new tag. The cluster keeps its copy of a tag it already has, so it would silently run the old one.
 
 To release one version, run `python scripts/start_release.py v5` while traffic is flowing.
+
+## Phase 7: failure tests
+
+[`scripts/failure_test.py`](scripts/failure_test.py) breaks parts of the platform during real releases. "Crash" means killing the program with `kill -9`, so it can't finish its work. The messages come from inside the cluster, each on a new connection.
+
+| What was broken | Result | Requests | Failed on first try | Failed after retries |
+|---|---|---:|---:|---:|
+| Both pods of the new version crash at 50% | Rolled back (18.5% errors) | 3,848 | 0 | 0 |
+| Prometheus stops at 10% | Rolled back (can't judge) | 2,957 | 0 | 0 |
+| The new version can't start | Rolled back after 120 s, no traffic sent | 7,087 | 0 | 0 |
+| A router crashes at 10%, then a stable pod at 50% | Good version still released | 8,004 | 6 | 0 |
+
+A failed message is retried up to 3 times, after 0.25, 0.5 and 1 second.
+
+### What the tests changed
+
+| Crash, with no retries by the client | Before | After |
+|---|---|---|
+| Router | 41 and 104 failed requests, over 5.6 and 16.6 s | 32 and 47, over about 1 s |
+| Stable model pod, 5 crashes each | 3 failed requests | 0 |
+
+- **There was only one router**, so a crash cut everyone off. There are now two, and the controller sets the split on both.
+- **A retry could reach the same dead pod.** The router now tries up to 6 times while pods refuse to connect. A slow or failing model still gets only two tries.
+
+### Limits
+
+- A router crash still causes about a second of failed first tries, until Kubernetes stops sending traffic to it. Clients need to retry.
+- Everything runs on one machine, so losing the whole machine is not tested.
 
 ## Data splits
 

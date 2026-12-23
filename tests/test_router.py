@@ -55,7 +55,7 @@ def test_failed_canary_falls_back_to_stable(problem):
 def test_stable_failure_never_reaches_the_canary():
     with client(broken={("stable", "down")}) as c:
         assert c.post("/predict", json={}).status_code == 502
-        assert c.calls == ["stable", "stable"]
+        assert set(c.calls) == {"stable"}
 
 
 def test_bad_input_is_returned_without_a_retry():
@@ -134,3 +134,34 @@ def test_split_expires_unless_renewed():
         set_split(c, 100)
         now[0] = 10_000
         assert track() == "canary"
+
+
+def flaky_stable(failures, error):
+    """A router whose stable model fails a few times and then answers."""
+    calls = []
+
+    def model(request):
+        calls.append(request.url.host)
+        if len(calls) <= failures:
+            raise error("problem")
+        return httpx2.Response(200, json={})
+
+    return TestClient(create_app(URLS, "secret", httpx2.MockTransport(model), clock=lambda: 0)), calls
+
+
+def test_keeps_trying_while_a_crashed_pod_refuses_connections():
+    c, calls = flaky_stable(4, httpx2.ConnectError)
+    with c:
+        assert c.post("/predict", json={}).status_code == 200
+    assert len(calls) == 5
+    c, calls = flaky_stable(99, httpx2.ConnectError)
+    with c:
+        assert c.post("/predict", json={}).status_code == 502
+    assert len(calls) == 6
+
+
+def test_slow_model_is_tried_only_twice():
+    c, calls = flaky_stable(99, httpx2.ReadTimeout)
+    with c:
+        assert c.post("/predict", json={}).status_code == 502
+    assert len(calls) == 2

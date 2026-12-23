@@ -1,4 +1,5 @@
 """Send a chosen share of traffic to the canary model and the rest to the stable one."""
+import asyncio
 import os
 import random
 import secrets
@@ -11,6 +12,8 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
+# Two tries normally, and more only while pods refuse to connect.
+MAX_TRIES = 6
 MAX_BODY = 10_000
 # Connecting inside the cluster takes a few ms, so give up on a dead pod quickly.
 TIMEOUT = httpx2.Timeout(3, connect=0.25)
@@ -49,7 +52,7 @@ def create_app(urls=None, token=None, transport=None, pick=lambda: random.random
     urls = urls or {track: os.getenv(f"{track.upper()}_URL", f"http://intent-{track}")
                     for track in TRACKS}
     token = token if token is not None else os.getenv("ADMIN_TOKEN", "")
-    # The split lives in memory, so a restarted router sends everything to stable.
+    # Each router keeps the split in memory, so a restarted one sends everything to stable.
     split_now = {"percent": 0, "expires": float("inf")}
 
     def canary_percent():
@@ -73,19 +76,20 @@ def create_app(urls=None, token=None, transport=None, pick=lambda: random.random
             raise HTTPException(401, "wrong or missing X-Admin-Token")
 
     async def call(track, body):
-        """Return the model's response, or None if it failed."""
+        """Return the model's response, or None if it failed, and whether the pod refused to connect."""
+        refused = False
         started = time.perf_counter()
         try:
             response = await app.state.client.post(
                 urls[track] + "/predict", content=body, headers={"Content-Type": "application/json"})
-        except httpx2.TransportError:
-            response = None
+        except httpx2.TransportError as error:
+            response, refused = None, isinstance(error, httpx2.ConnectError)
         metrics.seconds.labels(track).observe(time.perf_counter() - started)
         if response is None or response.status_code >= 500:
             metrics.attempts.labels(track, "error").inc()
-            return None
+            return None, refused
         metrics.attempts.labels(track, "ok" if response.status_code < 400 else "rejected").inc()
-        return response
+        return response, False
 
     @app.get("/health")
     async def health():
@@ -105,12 +109,18 @@ def create_app(urls=None, token=None, transport=None, pick=lambda: random.random
                 raise HTTPException(413, "message is too large")
         first = "canary" if pick() < canary_percent() else "stable"
         # Predictions change nothing, so it is safe to retry a failed one on stable.
-        for track in (first, "stable"):
-            response = await call(track, bytes(body))
+        for attempt in range(MAX_TRIES):
+            track = "stable" if attempt else first
+            response, refused = await call(track, bytes(body))
             if response is not None:
                 metrics.requests.labels(str(response.status_code)).inc()
                 return Response(response.content, response.status_code, media_type="application/json",
                                 headers={"X-First-Track": first, "X-Served-By": track})
+            if attempt and not refused:
+                break
+            # A crashed pod refuses at once, and the next try may reach a healthy one.
+            if attempt:
+                await asyncio.sleep(0.05)
         metrics.requests.labels("502").inc()
         raise HTTPException(502, "no model could answer")
 

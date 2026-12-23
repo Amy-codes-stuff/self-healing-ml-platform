@@ -3,8 +3,10 @@ kind: Deployment
 metadata:
   name: router
 spec:
-  # One copy, because the traffic split is kept in its memory.
-  replicas: 1
+  # Two copies, so one can crash without cutting users off. The controller sets the split on both.
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels: {app: router}
   template:
@@ -19,7 +21,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: router
-          image: model-router:v5
+          image: model-router:v6
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000}]
           env:
@@ -52,3 +54,13 @@ metadata:
 spec:
   selector: {app: router}
   ports: [{port: 80, targetPort: 8000}]
+---
+# Lists every router's address, so the controller can reach each one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: routers
+spec:
+  clusterIP: None
+  selector: {app: router}
+  ports: [{port: 8000}]

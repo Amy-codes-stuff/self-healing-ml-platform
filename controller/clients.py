@@ -1,6 +1,7 @@
 """The outside systems the controller talks to."""
 import math
 import os
+import socket
 import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -65,13 +66,38 @@ class Kube:
 
 
 class Router:
-    def __init__(self):
-        self.http = httpx2.Client(base_url=os.getenv("ROUTER_URL", "http://router"), timeout=5,
-                                  headers={"X-Admin-Token": os.environ["ADMIN_TOKEN"]})
+    """Sets the split on every router, because each keeps its own copy."""
 
-    def set_split(self, percent, ttl=None):
+    def __init__(self):
+        self.host = os.getenv("ROUTERS_HOST", "routers")
+        self.http = httpx2.Client(timeout=2, headers={"X-Admin-Token": os.environ["ADMIN_TOKEN"]})
+
+    def addresses(self):
+        """Look the routers up each time, because pods come and go."""
+        return {info[4][0] for info in socket.getaddrinfo(self.host, 8000, socket.AF_INET)}
+
+    def set_split(self, percent, ttl=None, tries=3, wait=1):
         body = {"canary_percent": percent, **({"ttl_seconds": ttl} if ttl else {})}
-        retry(lambda: self.http.put("/split", json=body).raise_for_status())
+        accepted, problem = set(), None
+        for attempt in range(tries):
+            if attempt:
+                time.sleep(wait)
+            try:
+                missing = self.addresses() - accepted
+            except OSError as error:
+                problem = error
+                continue
+            for address in missing:
+                try:
+                    self.http.put(f"http://{address}:8000/split", json=body).raise_for_status()
+                    accepted.add(address)
+                except httpx2.HTTPError as error:
+                    problem = error
+            if accepted and missing <= accepted:
+                return
+        # Missing one router is safe: it restarts at 0%, or its old split expires.
+        if not accepted:
+            raise RuntimeError(f"no router accepted the split: {problem!r}")
 
 
 class Prometheus:

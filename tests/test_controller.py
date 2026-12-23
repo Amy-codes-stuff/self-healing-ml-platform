@@ -5,7 +5,7 @@ import httpx2
 import pytest
 
 from controller import judge
-from controller.clients import Kube, MonitoringError, Prometheus
+from controller.clients import Kube, MonitoringError, Prometheus, Router
 from controller.judge import Stats
 from controller.release import CANARY, STABLE, Release
 
@@ -219,3 +219,39 @@ def test_deployment_is_ready_only_when_fully_updated(changes, ready):
     kube.http = httpx2.Client(base_url="http://k8s", transport=httpx2.MockTransport(
         lambda request: httpx2.Response(200, json=body)))
     assert kube.get(STABLE) == ("intent-service:v1", 2, ready)
+
+
+def routers(monkeypatch, alive, listed=("10.0.0.1", "10.0.0.2")):
+    """A Router client, and the splits that each pretend router received."""
+    received = {}
+
+    def answer(request):
+        if request.url.host not in alive:
+            raise httpx2.ConnectError("refused")
+        received[request.url.host] = json.loads(request.content)
+        return httpx2.Response(200)
+
+    monkeypatch.setenv("ADMIN_TOKEN", "secret")
+    client = Router()
+    client.addresses = lambda: set(listed)
+    client.http = httpx2.Client(transport=httpx2.MockTransport(answer))
+    return client, received
+
+
+def test_split_is_set_on_every_router(monkeypatch):
+    client, received = routers(monkeypatch, {"10.0.0.1", "10.0.0.2"})
+    client.set_split(50, 30)
+    assert received == dict.fromkeys(("10.0.0.1", "10.0.0.2"), {"canary_percent": 50, "ttl_seconds": 30})
+
+
+def test_one_crashed_router_does_not_stop_a_release(monkeypatch):
+    client, received = routers(monkeypatch, {"10.0.0.2"})
+    client.set_split(50, 30, wait=0)
+    assert list(received) == ["10.0.0.2"]
+
+
+@pytest.mark.parametrize("listed", [("10.0.0.1",), ()])
+def test_no_working_router_is_an_error(monkeypatch, listed):
+    client, _ = routers(monkeypatch, set(), listed)
+    with pytest.raises(RuntimeError, match="no router accepted"):
+        client.set_split(0, wait=0)

@@ -23,7 +23,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: controller
-          image: release-controller:v2
+          image: release-controller:v3
           imagePullPolicy: IfNotPresent
           args: [VERSION]
           env:
