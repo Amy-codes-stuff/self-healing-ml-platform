@@ -1,12 +1,31 @@
 """Clean Banking77 and split it without leaking messages between splits."""
 import csv
+import hashlib
 import random
+import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
 RAW = Path("data/raw")
 OUT = Path("data/processed")
 SEED = 42
+URL = "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/"
+SHA256 = {
+    "train.csv": "b06e26ac675513959a63135f11b94ea7786ed02da65db93a5650d8838cbc664b",
+    "test.csv": "d12d6e3bc4c3103966ae786dc435913c0c563dfa328f5a3646d0e62cfeeb474d",
+}
+
+
+def download():
+    """Fetch any missing raw file, then check both are the versions used in our results."""
+    RAW.mkdir(parents=True, exist_ok=True)
+    for name, expected in SHA256.items():
+        path = RAW / name
+        if not path.exists():
+            with urllib.request.urlopen(URL + name, timeout=60) as response:
+                path.write_bytes(response.read())
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"{path} is not the expected version of Banking77")
 
 
 def read_rows(path):
@@ -60,6 +79,7 @@ def split(rows, val=0.1, replay=0.1, seed=SEED):
 
 
 def main():
+    download()
     # The official test set stays as published; overlaps are removed from training.
     test = read_rows(RAW / "test.csv")
     raw_train = read_rows(RAW / "train.csv")

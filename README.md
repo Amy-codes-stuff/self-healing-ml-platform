@@ -1,8 +1,10 @@
 # Self-Healing ML Deployment Platform
 
+[![CI](https://github.com/Amy-codes-stuff/self-healing-ml-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Amy-codes-stuff/self-healing-ml-platform/actions/workflows/ci.yml)
+
 Sorts bank customer messages into 77 intents, and will release new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phases 1 (training) and 2 (serving) complete. Release and rollback are not built yet.
+**Status:** Phases 1 (training), 2 (serving) and 3 (quality gate) complete. Release and rollback are not built yet.
 
 ## Phase 1
 
@@ -13,7 +15,7 @@ docker run --rm --memory=2g -v "${PWD}:/work" ml-platform-train python -m traini
 docker run --rm --memory=2g -v "${PWD}:/work" ml-platform-train python -m pytest
 ```
 
-`training.data` expects Banking77's `train.csv` and `test.csv` in `data/raw/`.
+`training.data` downloads Banking77 the first time it runs and checks that it is the expected version.
 
 ### DistilBERT (Google Colab)
 
@@ -70,6 +72,22 @@ Through the API, limited to 2 CPUs, with `scripts/load_test.py` on the same lapt
 | 8 | 1 (default) | 90 | 126 ms |
 
 Parallel predictions compete for the same CPUs, so the service runs one at a time. Change this with `MODEL_CONCURRENCY` and `MODEL_THREADS`.
+
+## Phase 3: quality gate
+
+Every push runs the tests, downloads the model named in [`model.json`](model.json), checks its SHA-256, and scores it on the tuning set. The model is blocked if it misses any limit in [`quality_gate.json`](quality_gate.json):
+
+| Check | Limit | v1 | v2-bad |
+|---|---:|---:|---:|
+| Macro-F1 | at least 0.896 (baseline + 0.01) | 0.908 | **0.846** |
+| p95 latency | at most 100 ms | 11 ms | 11 ms |
+| Verdict | | Passed | **Blocked** |
+
+`v2-bad` is v1 with 5 intents mixed up. It loads and answers normally, so only the score gives it away.
+
+To release a new model, run `python -m release.package --version v2`, upload the zip from `dist/` to a GitHub Release tagged `model-v2`, then commit the updated `model.json`.
+
+The [`model-v1` release](https://github.com/Amy-codes-stuff/self-healing-ml-platform/releases/tag/model-v1) also has `training-backup-v1.zip`, with the full PyTorch model, the baseline and the MLflow run history.
 
 ## Data splits
 

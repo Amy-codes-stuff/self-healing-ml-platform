@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install packages
+        run: pip install -r requirements.txt -r requirements-serve.txt
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Prepare data
+        run: python -m training.data
+      - name: Check the notebook matches the code
+        run: |
+          python scripts/build_notebook.py
+          git diff --exit-code notebooks
+      - name: Download the model
+        run: python -m release.fetch
+      - name: Quality gate
+        run: python -m release.gate
+      - name: Build the service
+        run: |
+          version=$(python -c "import json; print(json.load(open('model.json'))['version'])")
+          docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION="$version" -t intent-service:ci .
+      - name: Check the running service
+        run: |
+          docker run -d --name service --memory=512m --cpus=2 -p 127.0.0.1:8010:8000 intent-service:ci
+          python scripts/smoke_test.py || { docker logs service; exit 1; }

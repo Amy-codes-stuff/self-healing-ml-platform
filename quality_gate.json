@@ -1,0 +1,5 @@
+{
+  "min_macro_f1": 0.896,
+  "max_p95_ms": 100,
+  "min_messages": 1000
+}

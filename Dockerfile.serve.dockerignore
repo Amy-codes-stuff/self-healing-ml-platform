@@ -4,3 +4,6 @@
 !models/distilbert-onnx/int8.onnx
 !models/distilbert-onnx/config.json
 !models/distilbert-onnx/tokenizer.json
+!models/release/int8.onnx
+!models/release/config.json
+!models/release/tokenizer.json

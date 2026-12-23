@@ -8,7 +8,7 @@ hashes = {n: hashlib.sha256(Path(f"data/processed/{n}.csv").read_bytes()).hexdig
 sources = {f"training/{n}": Path(f"training/{n}").read_text(encoding="utf-8")
            for n in ("__init__.py", "data.py", "distilbert.py")}
 
-SETUP = f'''import hashlib, os, subprocess, sys, urllib.request
+SETUP = f'''import hashlib, os, subprocess, sys
 from pathlib import Path
 
 WORK = Path("ml-platform").resolve()
@@ -31,11 +31,7 @@ for name, code in SOURCES.items():
     path.write_text(code, encoding="utf-8")
 print("code ready in", WORK)'''
 
-DATA = '''url = "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/"
-(WORK / "data/raw").mkdir(parents=True, exist_ok=True)
-for name in ("train.csv", "test.csv"):
-    urllib.request.urlretrieve(url + name, WORK / "data/raw" / name)
-run("-m", "training.data")
+DATA = '''run("-m", "training.data")
 for name, expected in HASHES.items():
     actual = hashlib.sha256((WORK / f"data/processed/{name}.csv").read_bytes()).hexdigest()
     assert actual == expected, f"{name} differs from the baseline's split"
@@ -74,5 +70,5 @@ notebook = {
               for i, (kind, text) in enumerate(cells)],
 }
 out = Path("notebooks/train_distilbert.ipynb")
-out.write_text(json.dumps(notebook, indent=1) + "\n", encoding="utf-8")
+out.write_text(json.dumps(notebook, indent=1) + "\n", encoding="utf-8", newline="\n")
 print("wrote", out)
