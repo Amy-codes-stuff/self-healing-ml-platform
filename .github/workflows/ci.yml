@@ -41,6 +41,10 @@ jobs:
         run: |
           version=$(python -c "import json; print(json.load(open('model.json'))['version'])")
           docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION="$version" -t intent-service:ci .
+      - name: Build the router and check the Kubernetes files
+        run: |
+          docker build -f Dockerfile.router -t model-router:ci .
+          kubectl kustomize k8s > /dev/null
       - name: Check the running service
         run: |
           docker run -d --name service --memory=512m --cpus=2 -p 127.0.0.1:8010:8000 intent-service:ci

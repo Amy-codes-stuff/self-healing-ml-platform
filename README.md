@@ -4,7 +4,7 @@
 
 Sorts bank customer messages into 77 intents, and will release new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phases 1 (training), 2 (serving) and 3 (quality gate) complete. Release and rollback are not built yet.
+**Status:** Phases 1 (training), 2 (serving), 3 (quality gate) and 4 (Kubernetes and traffic splitting) complete. Automatic release and rollback are not built yet.
 
 ## Phase 1
 
@@ -88,6 +88,46 @@ Every push runs the tests, downloads the model named in [`model.json`](model.jso
 To release a new model, run `python -m release.package --version v2`, upload the zip from `dist/` to a GitHub Release tagged `model-v2`, then commit the updated `model.json`.
 
 The [`model-v1` release](https://github.com/Amy-codes-stuff/self-healing-ml-platform/releases/tag/model-v1) also has `training-backup-v1.zip`, with the full PyTorch model, the baseline and the MLflow run history.
+
+## Phase 4: two versions on Kubernetes
+
+```mermaid
+flowchart LR
+    C[Client] --> R[Router]
+    R -->|90%| S[Stable model, 2 pods]
+    R -->|10%| N[Canary model, 1 pod]
+    N -. if it fails, retry .-> S
+```
+
+The router sends a chosen share of messages to the new (canary) version. If the canary fails, the message is retried on the stable version. The split is kept in memory, so a restarted router sends everything to stable.
+
+Run it on Docker Desktop's built-in Kubernetes, after building the images:
+
+```powershell
+python -m release.fetch
+docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v1 -t intent-service:v1 .
+docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v2 -t intent-service:v2 .
+docker build -f Dockerfile.router -t model-router:v2 .
+kubectl apply -f k8s/namespace.yaml
+kubectl -n ml-platform create secret generic router-admin --from-literal=token=$([guid]::NewGuid())
+kubectl apply -k k8s
+python scripts/split_test.py
+```
+
+`split_test.py` changes the split while 4 clients send messages. One run on a laptop:
+
+| Stage | Requests | Failed | Sent to canary | Slowest |
+|---|---:|---:|---:|---:|
+| 0% | 407 | 0 | 0% | 69 ms |
+| 10% | 399 | 0 | 7.8% | 76 ms |
+| 50% | 406 | 0 | 54.4% | 90 ms |
+| 100% | 399 | 0 | 100% | 77 ms |
+| 50%, canary stopped | 427 | 0 | 51.1% (79 retried on stable) | 312 ms |
+| 0%, stable restarted | 1,312 | 0 | 0% | 88 ms |
+
+With the router's first 3-second connection timeout, stopping the canary made the slowest request take 3,049 ms. Lowering it to 0.25 seconds cut that to 312 ms.
+
+In this phase, `v2` is the same model as `v1` under a different version label, because the test is about moving traffic. To change the split by hand, send `PUT /split` with `{"canary_percent": 10}` and the `X-Admin-Token` header.
 
 ## Data splits
 
