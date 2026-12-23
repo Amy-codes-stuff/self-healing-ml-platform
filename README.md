@@ -31,7 +31,7 @@ Measured once on the 3,080-message test set, after both models were locked:
 |---|---:|---:|---:|
 | TF-IDF + logistic regression | 0.882 | 88.2% | 363 |
 | DistilBERT | 0.920 | 92.0% | 245 |
-| DistilBERT, INT8 (served) | **0.921** | **92.1%** | **244** |
+| DistilBERT, INT8 v3 (served) | **0.920** | **92.0%** | **245** |
 
 DistilBERT's macro-F1 gain over the baseline is 0.038 (95% bootstrap interval 0.028 to 0.048). Full output: [`results/comparison_test.json`](results/comparison_test.json).
 
@@ -56,14 +56,14 @@ Open http://127.0.0.1:8010/docs to try it. `POST /predict` takes `{"text": "..."
 
 | Version | Size | p50 | p95 | Macro-F1 (tuning set) |
 |---|---:|---:|---:|---:|
-| TF-IDF baseline | 13 MB | 1.2 ms | 1.8 ms | 0.886 |
-| DistilBERT, PyTorch | 268 MB | 25.1 ms | 42.9 ms | 0.907 |
-| DistilBERT, ONNX | 269 MB | 15.9 ms | 30.3 ms | 0.907 |
-| DistilBERT, ONNX INT8 | **68 MB** | **6.3 ms** | **12.3 ms** | **0.908** |
+| TF-IDF baseline | 13 MB | 1.2 ms | 1.5 ms | 0.886 |
+| DistilBERT, PyTorch | 268 MB | 22.7 ms | 38.3 ms | 0.907 |
+| DistilBERT, ONNX | 269 MB | 14.8 ms | 28.1 ms | 0.907 |
+| DistilBERT, ONNX INT8 v3 | **68 MB** | **5.9 ms** | **10.9 ms** | **0.904** |
 
 Model time for one message at a time, using 2 threads on an Intel i5-12450HX laptop. Rerun with `python -m training.benchmark` in the `ml-platform-distilbert` image; full output is in [`results/serving_benchmark.json`](results/serving_benchmark.json).
 
-Through the API, limited to 2 CPUs, with `scripts/load_test.py` on the same laptop:
+Through the API, limited to 2 CPUs, with `scripts/load_test.py` on the same laptop (measured with v1):
 
 | Clients | Predictions at once | Requests/s | p95 |
 |---:|---:|---:|---:|
@@ -77,15 +77,29 @@ Parallel predictions compete for the same CPUs, so the service runs one at a tim
 
 Every push runs the tests, downloads the model named in [`model.json`](model.json), checks its SHA-256, and scores it on the tuning set. The model is blocked if it misses any limit in [`quality_gate.json`](quality_gate.json):
 
-| Check | Limit | v1 | v2-bad |
+| Check | Limit | v3 | v2-bad |
 |---|---:|---:|---:|
-| Macro-F1 | at least 0.896 (baseline + 0.01) | 0.908 | **0.846** |
+| Macro-F1 | at least 0.896 (baseline + 0.01) | 0.904 | **0.846** |
 | p95 latency | at most 100 ms | 11 ms | 11 ms |
+| Same answers on an older CPU | at least 38 of 40 | 40 | not reached |
 | Verdict | | Passed | **Blocked** |
 
 `v2-bad` is v1 with 5 intents mixed up. It loads and answers normally, so only the score gives it away.
 
-To release a new model, run `python -m release.package --version v2`, upload the zip from `dist/` to a GitHub Release tagged `model-v2`, then commit the updated `model.json`.
+### A bug the gate caught: right on one CPU, wrong on another
+
+v1 passed the gate, then failed it later with nothing about the model changed. Emulating an older CPU with QEMU reproduced the problem:
+
+| Model | Laptop CPU (has VNNI) | Older CPU (no VNNI) |
+|---|---:|---:|
+| v1, 8-bit weights | 38 of 40 correct | **0 of 40** |
+| v3, 7-bit weights | 38 of 40 correct | 38 of 40 correct |
+
+Without VNNI instructions, sums of full 8-bit weights overflow, and the model gives wrong answers without any error. v3 uses 7-bit weights, which have room to spare. On the test set it makes the same number of mistakes as the full PyTorch model (245 of 3,080). Every push now also runs [`release/cpu_check.py`](release/cpu_check.py) on an emulated older CPU, so a pass no longer depends on which machine GitHub assigns.
+
+### Releasing a model
+
+To release a new model, run `python -m release.package --version v4`, upload the zip from `dist/` to a GitHub Release tagged `model-v4`, then commit the updated `model.json`.
 
 The [`model-v1` release](https://github.com/Amy-codes-stuff/self-healing-ml-platform/releases/tag/model-v1) also has `training-backup-v1.zip`, with the full PyTorch model, the baseline and the MLflow run history.
 
@@ -105,8 +119,8 @@ Run it on Docker Desktop's built-in Kubernetes, after building the images:
 
 ```powershell
 python -m release.fetch
-docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v1 -t intent-service:v1 .
-docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v2 -t intent-service:v2 .
+docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v3 -t intent-service:v3 .
+docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v4 -t intent-service:v4 .
 docker build -f Dockerfile.router -t model-router:v2 .
 kubectl apply -f k8s/namespace.yaml
 kubectl -n ml-platform create secret generic router-admin --from-literal=token=$([guid]::NewGuid())
@@ -114,7 +128,7 @@ kubectl apply -k k8s
 python scripts/split_test.py
 ```
 
-`split_test.py` changes the split while 4 clients send messages. One run on a laptop:
+`split_test.py` changes the split while 4 clients send messages. One run on a laptop, with the v1 model:
 
 | Stage | Requests | Failed | Sent to canary | Slowest |
 |---|---:|---:|---:|---:|
@@ -127,7 +141,7 @@ python scripts/split_test.py
 
 With the router's first 3-second connection timeout, stopping the canary made the slowest request take 3,049 ms. Lowering it to 0.25 seconds cut that to 312 ms.
 
-In this phase, `v2` is the same model as `v1` under a different version label, because the test is about moving traffic. To change the split by hand, send `PUT /split` with `{"canary_percent": 10}` and the `X-Admin-Token` header.
+In this phase, both versions are the same model under different labels (now `v3` and `v4`), because the test is about moving traffic. To change the split by hand, send `PUT /split` with `{"canary_percent": 10}` and the `X-Admin-Token` header.
 
 ## Data splits
 

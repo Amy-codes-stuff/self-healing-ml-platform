@@ -36,7 +36,13 @@ jobs:
       - name: Download the model
         run: python -m release.fetch
       - name: Quality gate
-        run: python -m release.gate
+        run: |
+          echo "::notice title=Runner CPU::$(lscpu | sed -n 's/^Model name: *//p'), VNNI: $(grep -q -m1 vnni /proc/cpuinfo && echo yes || echo no)"
+          python -m release.gate
+      - name: Check the model on an older CPU
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user > /dev/null
+          python -m release.cpu_check
       - name: Build the service
         run: |
           version=$(python -c "import json; print(json.load(open('model.json'))['version'])")

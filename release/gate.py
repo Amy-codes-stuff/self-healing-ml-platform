@@ -60,6 +60,10 @@ def main():
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
+    if os.getenv("GITHUB_ACTIONS"):
+        # Annotations show the result without opening the logs.
+        print(f"::{'error' if reasons else 'notice'} title=Quality gate {verdict}::"
+              f"macro-F1 {measured['macro_f1']}, p95 {measured['p95_ms']} ms")
     raise SystemExit(1 if reasons else 0)
 
 

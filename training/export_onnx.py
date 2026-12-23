@@ -35,8 +35,9 @@ def main():
         dynamo=True, external_data=False,
     )
     onnx.checker.check_model(str(OUT / "fp32.onnx"))
+    # 7-bit weights: full 8-bit ones overflow, and give wrong answers, on CPUs without VNNI.
     quantize_dynamic(OUT / "fp32.onnx", OUT / "int8.onnx",
-                     weight_type=QuantType.QInt8, per_channel=True)
+                     weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
     for name in ("config.json", "tokenizer.json"):
         shutil.copy(SOURCE / name, OUT / name)
     for path in sorted(OUT.glob("*.onnx")):

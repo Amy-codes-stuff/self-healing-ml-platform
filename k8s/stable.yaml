@@ -19,7 +19,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: model
-          image: intent-service:v1
+          image: intent-service:v3
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000}]
           env:

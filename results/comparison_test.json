@@ -13,9 +13,9 @@
       "wrong": 245
     },
     "distilbert_int8": {
-      "macro_f1": 0.9207,
-      "accuracy": 0.9208,
-      "wrong": 244
+      "macro_f1": 0.9204,
+      "accuracy": 0.9205,
+      "wrong": 245
     }
   },
   "macro_f1_gain_95ci": [
@@ -27,6 +27,6 @@
   "model_sha256": {
     "baseline": "2014c78033f280735790d7648601f5b63dc32095e94851426e199dbaf0c311f2",
     "distilbert": "f408c18113d7f09f21a11c39f8657979507ec2c5735b84cb084919a76dd7bfe9",
-    "distilbert_int8": "75f738d83442aebfe0bdbe53fb41cde9832db482dcc53a04274363851364b608"
+    "distilbert_int8": "f0a6ed3fa3bcab994a14089f82f62e9e4f656bbb463ae8c3f561e97a70a9c31a"
   }
 }
