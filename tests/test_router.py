@@ -8,7 +8,7 @@ URLS = {"stable": "http://stable", "canary": "http://canary"}
 ADMIN = {"X-Admin-Token": "secret"}
 
 
-def client(broken=(), pick=lambda: 0, status=200, token="secret"):
+def client(broken=(), pick=lambda: 0, status=200, token="secret", clock=lambda: 0):
     calls = []
 
     def models(request):
@@ -19,7 +19,7 @@ def client(broken=(), pick=lambda: 0, status=200, token="secret"):
         code = 500 if (track, "error") in broken else status
         return httpx2.Response(code, json={"model_version": track})
 
-    test_client = TestClient(create_app(URLS, token, httpx2.MockTransport(models), pick))
+    test_client = TestClient(create_app(URLS, token, httpx2.MockTransport(models), pick, clock))
     test_client.calls = calls
     return test_client
 
@@ -113,3 +113,24 @@ def test_metrics_count_failed_and_rejected_requests():
         c.post("/predict", json={})
         assert metric(c, 'router_attempts_total{outcome="rejected",track="stable"}') == 1
         assert metric(c, 'router_attempts_total{outcome="error",track="stable"}') == 0
+
+
+def test_split_expires_unless_renewed():
+    now = [0]
+    with client(clock=lambda: now[0]) as c:
+        def track():
+            return c.post("/predict", json={}).headers["X-Served-By"]
+
+        renew = {"json": {"canary_percent": 100, "ttl_seconds": 30}, "headers": ADMIN}
+        c.put("/split", **renew)
+        now[0] = 29
+        assert track() == "canary"
+        c.put("/split", **renew)
+        now[0] = 58
+        assert track() == "canary"
+        now[0] = 59
+        assert track() == "stable"
+        assert metric(c, "router_canary_percent") == 0
+        set_split(c, 100)
+        now[0] = 10_000
+        assert track() == "canary"

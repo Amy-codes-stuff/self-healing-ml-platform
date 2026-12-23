@@ -41,18 +41,25 @@ class Metrics:
 
 class Split(BaseModel):
     canary_percent: Annotated[int, Field(ge=0, le=100, strict=True)]
+    # With a time limit, the split returns to 0 unless it is renewed.
+    ttl_seconds: Annotated[int | None, Field(ge=5, le=3600, strict=True)] = None
 
 
-def create_app(urls=None, token=None, transport=None, pick=lambda: random.random() * 100):
+def create_app(urls=None, token=None, transport=None, pick=lambda: random.random() * 100, clock=time.monotonic):
     urls = urls or {track: os.getenv(f"{track.upper()}_URL", f"http://intent-{track}")
                     for track in TRACKS}
     token = token if token is not None else os.getenv("ADMIN_TOKEN", "")
+    # The split lives in memory, so a restarted router sends everything to stable.
+    split_now = {"percent": 0, "expires": float("inf")}
+
+    def canary_percent():
+        return split_now["percent"] if clock() < split_now["expires"] else 0
+
     metrics = Metrics()
+    metrics.canary_percent.set_function(canary_percent)
 
     @asynccontextmanager
     async def lifespan(app):
-        # The split lives in memory, so a restarted router sends everything to stable.
-        app.state.canary_percent = 0
         async with httpx2.AsyncClient(transport=transport, timeout=TIMEOUT) as client:
             app.state.client = client
             yield
@@ -96,7 +103,7 @@ def create_app(urls=None, token=None, transport=None, pick=lambda: random.random
             if len(body) > MAX_BODY:
                 metrics.requests.labels("413").inc()
                 raise HTTPException(413, "message is too large")
-        first = "canary" if pick() < app.state.canary_percent else "stable"
+        first = "canary" if pick() < canary_percent() else "stable"
         # Predictions change nothing, so it is safe to retry a failed one on stable.
         for track in (first, "stable"):
             response = await call(track, bytes(body))
@@ -107,16 +114,16 @@ def create_app(urls=None, token=None, transport=None, pick=lambda: random.random
         metrics.requests.labels("502").inc()
         raise HTTPException(502, "no model could answer")
 
-    @app.get("/split")
+    @app.get("/split", response_model_exclude_none=True)
     async def get_split(x_admin_token: Annotated[str, Header()] = "") -> Split:
         check_token(x_admin_token)
-        return Split(canary_percent=app.state.canary_percent)
+        return Split(canary_percent=canary_percent())
 
-    @app.put("/split")
+    @app.put("/split", response_model_exclude_none=True)
     async def set_split(split: Split, x_admin_token: Annotated[str, Header()] = "") -> Split:
         check_token(x_admin_token)
-        app.state.canary_percent = split.canary_percent
-        metrics.canary_percent.set(split.canary_percent)
+        split_now.update(percent=split.canary_percent,
+                         expires=clock() + split.ttl_seconds if split.ttl_seconds else float("inf"))
         return split
 
     return app

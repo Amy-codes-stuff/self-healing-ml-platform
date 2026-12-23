@@ -6,3 +6,4 @@ resources:
   - stable.yaml
   - canary.yaml
   - router.yaml
+  - controller.yaml

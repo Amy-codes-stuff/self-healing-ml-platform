@@ -19,7 +19,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: router
-          image: model-router:v4
+          image: model-router:v5
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000}]
           env:

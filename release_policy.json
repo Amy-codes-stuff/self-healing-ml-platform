@@ -1,0 +1,16 @@
+{
+  "stages": [
+    {"percent": 10, "min_seconds": 20},
+    {"percent": 50, "min_seconds": 20},
+    {"percent": 100, "min_seconds": 60}
+  ],
+  "max_seconds": 120,
+  "min_requests": 100,
+  "max_accuracy_drop": 0.02,
+  "max_failed_labelled": 0.01,
+  "error_window_seconds": 30,
+  "max_error_rate_increase": 0.01,
+  "min_errors": 3,
+  "max_latency_ratio": 1.5,
+  "min_latency_gap_ms": 25
+}

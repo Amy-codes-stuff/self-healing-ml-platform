@@ -1,0 +1,10 @@
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY requirements-controller.txt .
+RUN pip install --no-cache-dir -r requirements-controller.txt
+COPY controller controller
+COPY release_policy.json data/processed/replay.csv ./
+RUN useradd --uid 10001 --no-create-home app
+USER 10001
+ENTRYPOINT ["python", "-m", "controller.release"]

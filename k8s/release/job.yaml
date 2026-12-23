@@ -1,0 +1,39 @@
+# Started by scripts/start_release.py, which fills in VERSION.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # One fixed name, so two releases can never run at the same time.
+  name: release
+  namespace: ml-platform
+spec:
+  # A failed release is rolled back, not tried again.
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels: {app: release-controller}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: release-controller
+      # Time to finish a rollback if it is told to stop.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: release-controller:v2
+          imagePullPolicy: IfNotPresent
+          args: [VERSION]
+          env:
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: router-admin, key: token}
+          resources:
+            requests: {cpu: 50m, memory: 60Mi}
+            limits: {cpu: 500m, memory: 200Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

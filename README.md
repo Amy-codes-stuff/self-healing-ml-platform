@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Amy-codes-stuff/self-healing-ml-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Amy-codes-stuff/self-healing-ml-platform/actions/workflows/ci.yml)
 
-Sorts bank customer messages into 77 intents, and will release new model versions gradually, rolling back bad ones automatically.
+Sorts bank customer messages into 77 intents, and releases new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phases 1 (training), 2 (serving), 3 (quality gate), 4 (Kubernetes and traffic splitting) and 5 (live monitoring) complete. Automatic release and rollback are not built yet.
+**Status:** Phases 1 (training), 2 (serving), 3 (quality gate), 4 (Kubernetes and traffic splitting), 5 (live monitoring) and 6 (automatic release and rollback) complete.
 
 ## Phase 1
 
@@ -121,7 +121,7 @@ Run it on Docker Desktop's built-in Kubernetes, after building the images:
 python -m release.fetch
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v3 -t intent-service:v3 .
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v4 -t intent-service:v4 .
-docker build -f Dockerfile.router -t model-router:v4 .
+docker build -f Dockerfile.router -t model-router:v5 .
 kubectl apply -f k8s/namespace.yaml
 kubectl -n ml-platform create secret generic router-admin --from-literal=token=$([guid]::NewGuid())
 kubectl apply -k k8s
@@ -168,8 +168,82 @@ Open http://127.0.0.1:3030, then run `python scripts/split_test.py` in another t
 
 - **Why the router measures errors:** a model that has crashed cannot report its own failures.
 - **Accuracy check:** Prometheus's totals matched the test script's own counts exactly (3,372 requests in that run).
-- **Confidence is not accuracy:** a wrong model can still be confident. Live accuracy needs labelled messages, which the release controller will replay.
+- **Confidence is not accuracy:** a wrong model can still be confident. Live accuracy needs labelled messages, which the [release controller](#phase-6-automatic-release-and-rollback) replays.
 - Grafana is view-only and has no admin account. The dashboard is defined in [`k8s/monitoring/dashboard.json`](k8s/monitoring/dashboard.json).
+
+## Phase 6: automatic release and rollback
+
+```mermaid
+flowchart LR
+    A[Start new version, no user traffic] --> B{Accuracy on 1,000 labelled messages}
+    B -->|good| C[10% of traffic] --> D[50%] --> E[100%] --> F[New version becomes stable]
+    B -->|worse| R[Roll back]
+    C & D & E -->|errors, slow, or no data| R
+```
+
+The [controller](controller/release.py) is a Python program that runs as a Kubernetes Job. The limits are in [`release_policy.json`](release_policy.json):
+
+| Check | A version is rolled back if |
+|---|---|
+| Accuracy | It is more than 2 points below stable on the same labelled messages |
+| Errors | Its error rate over the last 30 seconds is more than 1 point above stable's |
+| Speed | Its p95 is over 1.5 times stable's, and at least 25 ms slower |
+| Data | Prometheus can't be read 3 times in a row, or too few requests arrive to judge |
+
+### Results
+
+Four releases in a row on a laptop, with 4 clients sending messages throughout (`scripts/release_test.py`):
+
+| Version | Fault | Result | Caught by | Answers users got from it | Failed requests |
+|---|---|---|---|---:|---:|
+| `v6-wrong` | 5 of 77 intents mixed up | Rolled back | Accuracy (86.6% against 92.7%) | 0 | 0 of 2,050 |
+| `v6-slow` | 80 ms added to each answer | Rolled back at 10% | p95 (146 ms against 40 ms) | 125 | 0 of 3,773 |
+| `v6-late` | 20% errors, starting after 100 seconds | Rolled back at 100% | Errors (2.2%) | 2,799 | 0 of 5,895 |
+| `v5` | None | Released | | 4,610 | 0 of 7,628 |
+
+![Dashboard while v6-late starts failing and is rolled back](docs/rollback.png)
+
+*`v6-late` (orange) takes over all traffic, starts failing, and is rolled back. No request fails for users, because the router retries on stable.*
+
+### When the controller itself fails
+
+The traffic split expires after 30 seconds unless the controller renews it, so a dead controller cannot leave users on an unproven version.
+
+| Test | Time until all traffic was on stable | Failed requests |
+|---|---:|---:|
+| Told to stop at 10% | 0.3 s | 0 |
+| Killed (`kill -9`) at 50% | 26.7 s | 0 |
+
+Both tests ran back to back, with 5,591 requests in total.
+
+### Design choices
+
+- **Accuracy comes first**, because a wrong model can be fast, error-free and confident. Users never see a version that fails it.
+- **Any surprise is a rollback.** An unexpected error or missing data never counts as a pass.
+- **Late faults:** the first version of the controller nearly released a model that started failing late. The 100% stage is now 60 seconds instead of 20, and errors are judged on recent traffic so a healthy start can't hide them. `v6-late` tests this: it is still healthy when the first version would have finished.
+- **Few permissions:** the controller can only read and change the two model Deployments.
+
+### Limits
+
+- Nothing watches a version after it is released, so a fault that first appears later is not rolled back.
+- The stages take minutes to suit a demo. A real release would run for hours.
+- The labelled messages are fixed, so they can't show a change in what customers ask.
+
+### Try it
+
+After starting Phases 4 and 5:
+
+```powershell
+docker build -f Dockerfile.controller -t release-controller:v2 .
+docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v5 -t intent-service:v5 .
+foreach ($f in "wrong", "slow", "late") { docker build -f Dockerfile.faulty --build-arg FAULT=$f -t intent-service:v6-$f . }
+python scripts/release_test.py v6-wrong=back v6-slow=back v6-late=back v5=released
+python scripts/crash_test.py v4
+```
+
+After changing the controller or a model, build it under a new tag. The cluster keeps its copy of a tag it already has, so it would silently run the old one.
+
+To release one version, run `python scripts/start_release.py v5` while traffic is flowing.
 
 ## Data splits
 
@@ -177,7 +251,7 @@ Open http://127.0.0.1:3030, then run `python scripts/split_test.py` in another t
 |---|---|
 | `train` | Fitting models |
 | `val` | Choosing settings |
-| `replay` | Labelled traffic for checking live releases later |
+| `replay` | Labelled messages for checking a new version before release |
 | `test` | Final score only |
 
 Data: [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets) by PolyAI, CC BY 4.0.

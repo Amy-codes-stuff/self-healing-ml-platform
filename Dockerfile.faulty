@@ -1,0 +1,6 @@
+# Test images only: a working version with one fault added.
+FROM intent-service:v5
+COPY scripts/faulty_model.py .
+ARG FAULT
+ENV FAULT=$FAULT MODEL_VERSION=v6-$FAULT
+CMD ["uvicorn", "faulty_model:app", "--host", "0.0.0.0", "--port", "8000"]
