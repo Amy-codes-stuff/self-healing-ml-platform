@@ -139,7 +139,7 @@
   {
    "id": 3,
    "type": "stat",
-   "title": "Failed for users, last 5 min",
+   "title": "Failed, last 5 min",
    "description": "Requests that no model could answer",
    "datasource": {
     "type": "prometheus",
@@ -206,7 +206,7 @@
   {
    "id": 4,
    "type": "stat",
-   "title": "Rescued by stable, last 5 min",
+   "title": "Rescued, last 5 min",
    "description": "Canary calls that failed and were retried on stable (estimated from 5-second samples)",
    "datasource": {
     "type": "prometheus",
