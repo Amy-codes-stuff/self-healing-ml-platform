@@ -83,3 +83,33 @@ def test_split_needs_the_token():
 def test_invalid_split_is_rejected(percent):
     with client() as c:
         assert set_split(c, percent).status_code == 422
+
+
+def metric(c, line):
+    """Read one value from /metrics."""
+    return next(float(row.split()[-1]) for row in c.get("/metrics").text.splitlines()
+                if row.startswith(line + " "))
+
+
+def test_metrics_blame_the_canary_but_not_the_users_request():
+    with client(broken={("canary", "down")}) as c:
+        assert metric(c, 'router_attempts_total{outcome="error",track="canary"}') == 0
+        set_split(c, 100)
+        c.post("/predict", json={})
+        assert metric(c, "router_canary_percent") == 100
+        assert metric(c, 'router_attempts_total{outcome="error",track="canary"}') == 1
+        assert metric(c, 'router_attempts_total{outcome="ok",track="stable"}') == 1
+        assert metric(c, 'router_requests_total{code="200"}') == 1
+        assert metric(c, 'router_requests_total{code="502"}') == 0
+        assert metric(c, 'router_attempt_seconds_count{track="canary"}') == 1
+
+
+def test_metrics_count_failed_and_rejected_requests():
+    with client(broken={("stable", "error")}) as c:
+        c.post("/predict", json={})
+        assert metric(c, 'router_requests_total{code="502"}') == 1
+        assert metric(c, 'router_attempts_total{outcome="error",track="stable"}') == 2
+    with client(status=422) as c:
+        c.post("/predict", json={})
+        assert metric(c, 'router_attempts_total{outcome="rejected",track="stable"}') == 1
+        assert metric(c, 'router_attempts_total{outcome="error",track="stable"}') == 0

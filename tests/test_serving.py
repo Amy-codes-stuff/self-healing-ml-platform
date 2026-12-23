@@ -37,3 +37,12 @@ def test_broken_model_stops_startup():
     with pytest.raises(RuntimeError, match="bad model"):
         with TestClient(create_app(FakeModel(broken=True), "v1")):
             pass
+
+
+def test_metrics_show_version_and_confidence():
+    with TestClient(create_app(FakeModel(), "v1")) as client:
+        client.post("/predict", json={"text": "I lost my card"})
+        text = client.get("/metrics").text
+    assert 'model_info{version="v1"} 1.0' in text
+    assert "model_confidence_count 1.0" in text
+    assert 'model_confidence_bucket{le="0.9"} 0.0' in text

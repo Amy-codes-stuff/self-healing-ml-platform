@@ -51,6 +51,7 @@ jobs:
         run: |
           docker build -f Dockerfile.router -t model-router:ci .
           kubectl kustomize k8s > /dev/null
+          kubectl kustomize k8s/monitoring > /dev/null
       - name: Check the running service
         run: |
           docker run -d --name service --memory=512m --cpus=2 -p 127.0.0.1:8010:8000 intent-service:ci

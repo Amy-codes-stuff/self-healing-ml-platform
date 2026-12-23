@@ -4,7 +4,7 @@
 
 Sorts bank customer messages into 77 intents, and will release new model versions gradually, rolling back bad ones automatically.
 
-**Status:** Phases 1 (training), 2 (serving), 3 (quality gate) and 4 (Kubernetes and traffic splitting) complete. Automatic release and rollback are not built yet.
+**Status:** Phases 1 (training), 2 (serving), 3 (quality gate), 4 (Kubernetes and traffic splitting) and 5 (live monitoring) complete. Automatic release and rollback are not built yet.
 
 ## Phase 1
 
@@ -121,7 +121,7 @@ Run it on Docker Desktop's built-in Kubernetes, after building the images:
 python -m release.fetch
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v3 -t intent-service:v3 .
 docker build -f Dockerfile.serve --build-arg MODEL_DIR=models/release --build-arg MODEL_VERSION=v4 -t intent-service:v4 .
-docker build -f Dockerfile.router -t model-router:v2 .
+docker build -f Dockerfile.router -t model-router:v4 .
 kubectl apply -f k8s/namespace.yaml
 kubectl -n ml-platform create secret generic router-admin --from-literal=token=$([guid]::NewGuid())
 kubectl apply -k k8s
@@ -142,6 +142,34 @@ python scripts/split_test.py
 With the router's first 3-second connection timeout, stopping the canary made the slowest request take 3,049 ms. Lowering it to 0.25 seconds cut that to 312 ms.
 
 In this phase, both versions are the same model under different labels (now `v3` and `v4`), because the test is about moving traffic. To change the split by hand, send `PUT /split` with `{"canary_percent": 10}` and the `X-Admin-Token` header.
+
+## Phase 5: live monitoring
+
+![Grafana dashboard comparing the stable and canary versions](docs/dashboard.png)
+
+*One `split_test.py` run of 3,347 requests. When the canary (orange) is stopped, its error rate reaches 100%, but no request fails for users because the router retries on stable.*
+
+Prometheus collects metrics every 5 seconds, and Grafana shows them. After starting Phase 4:
+
+```powershell
+kubectl apply -k k8s/monitoring
+kubectl -n ml-platform port-forward service/grafana 3030:3000
+```
+
+Open http://127.0.0.1:3030, then run `python scripts/split_test.py` in another terminal to send traffic.
+
+| Metric | Source | What it shows |
+|---|---|---|
+| `router_requests_total` | Router | Answers sent to users, by HTTP code |
+| `router_attempts_total` | Router | Calls to each version: ok, rejected or error |
+| `router_attempt_seconds` | Router | Time taken by each version |
+| `router_canary_percent` | Router | The current split |
+| `model_confidence`, `model_info` | Model | Prediction confidence and running version |
+
+- **Why the router measures errors:** a model that has crashed cannot report its own failures.
+- **Accuracy check:** Prometheus's totals matched the test script's own counts exactly (3,372 requests in that run).
+- **Confidence is not accuracy:** a wrong model can still be confident. Live accuracy needs labelled messages, which the release controller will replay.
+- Grafana is view-only and has no admin account. The dashboard is defined in [`k8s/monitoring/dashboard.json`](k8s/monitoring/dashboard.json).
 
 ## Data splits
 

@@ -10,6 +10,7 @@ spec:
   template:
     metadata:
       labels: {app: router}
+      annotations: {prometheus.io/scrape: "true"}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -18,7 +19,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: router
-          image: model-router:v2
+          image: model-router:v4
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000}]
           env:
